@@ -1,23 +1,6 @@
 /// <reference lib="deno.ns" />
 import { createClient } from "jsr:@supabase/supabase-js@2.58.0";
 
-// Helper to parse JWT and extract sub (user id)
-function parseJwt(token: string) {
-  try {
-    const base64Url = token.split(".")[1];
-    const base64 = base64Url.replace(/-/g, "+").replace(/_/g, "/");
-    const jsonPayload = decodeURIComponent(
-      atob(base64)
-        .split("")
-        .map((c) => "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2))
-        .join("")
-    );
-    return JSON.parse(jsonPayload);
-  } catch (e) {
-    return null;
-  }
-}
-
 Deno.serve(async (req: Request) => {
   const supabaseClient = createClient(
     Deno.env.get("EXPO_PUBLIC_SUPABASE_URL")!,
@@ -35,18 +18,21 @@ Deno.serve(async (req: Request) => {
   }
   const token = authHeader.replace("Bearer ", "");
 
-  // 2. Parse JWT to get user id
-  const payload = parseJwt(token);
-  const user_id = payload?.sub;
-  if (!user_id) {
+  // 2. Verify the token with Supabase Auth (signature, expiry, user still exists).
+  // Works with the legacy JWT secret and with the new signing keys, so the
+  // dashboard's "Verify JWT with legacy secret" can be switched off.
+  const {
+    data: { user },
+    error: authError,
+  } = await supabaseClient.auth.getUser(token);
+  if (authError || !user) {
     return new Response(JSON.stringify({ error: "Invalid access token" }), {
       status: 401,
     });
   }
+  const user_id = user.id;
 
-  // 3. Optionally, you can verify the JWT (signature, exp) with Supabase if needed
-
-  // 4. Delete the user
+  // 3. Delete the user
   const { error } = await supabaseClient.auth.admin.deleteUser(user_id);
   if (error) {
     return new Response(JSON.stringify({ error: error.message }), {
