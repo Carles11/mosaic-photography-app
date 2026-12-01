@@ -1,0 +1,61 @@
+name: preview
+
+# Publishes the PR as an EAS Update on branch pr-<number> and comments the link
+# and QR code on the PR. The branch is not mapped to any channel, so it can
+# never reach store users.
+#
+# The app does not run in Expo Go: open the update in a development build whose
+# runtime matches app.config.js (see CLAUDE.md, rule 5).
+#
+# Skips itself when the EXPO_TOKEN secret is missing, and on PRs from forks
+# (they do not receive secrets).
+on:
+  pull_request:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: preview-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  update:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check for EXPO_TOKEN
+        id: guard
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          if [ -z "$EXPO_TOKEN" ]; then
+            echo "::notice::EXPO_TOKEN is not set for this repository; skipping the preview."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.guard.outputs.skip != 'true'
+      - uses: actions/setup-node@v4
+        if: steps.guard.outputs.skip != 'true'
+        with:
+          node-version: 22
+          cache: npm
+      # Install before the token enters the environment, so dependency
+      # install scripts never see it.
+      - run: npm ci --no-audit --no-fund
+        if: steps.guard.outputs.skip != 'true'
+      - uses: expo/expo-github-action@v8
+        if: steps.guard.outputs.skip != 'true'
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+      - name: Publish the update and comment on the PR
+        if: steps.guard.outputs.skip != 'true'
+        uses: expo/expo-github-action/preview@v8
+        with:
+          command: eas update --branch pr-${{ github.event.pull_request.number }} --message "PR #${{ github.event.pull_request.number }}" --non-interactive
